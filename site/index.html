@@ -510,6 +510,59 @@
         .weather-attribution { font-size: 0.68em; color: #bbb; margin-top: 10px; text-align: right; }
         .weather-attribution a { color: #aaa; text-decoration: none; }
 
+        /* --- Regional week-ahead guides: a closed bar that expands on tap --- */
+        .guide-block {
+            margin: 18px 0;
+            border-top: 2px solid #1a1a1a;
+            border-bottom: 1px solid #ccc;
+        }
+
+        .guide-block + .guide-block {
+            margin-top: -18px;
+            border-top: none;
+        }
+
+        .guide-toggle {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-height: 44px;
+            padding: 10px 2px;
+            cursor: pointer;
+            font-size: 0.78em;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: #444;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .guide-toggle:hover .guide-title { color: #8b1a1a; }
+
+        .guide-arrow {
+            font-size: 0.8em;
+            color: #8b1a1a;
+            transition: transform 0.15s ease;
+        }
+
+        .guide-block.open .guide-arrow { transform: rotate(90deg); }
+
+        .guide-title { flex: 1; line-height: 1.35; }
+
+        .guide-count {
+            font-size: 1.15em;
+            font-weight: 400;
+            font-style: italic;
+            letter-spacing: 0;
+            text-transform: none;
+            color: #888;
+            white-space: nowrap;
+        }
+
+        .guide-block > .events-section { display: none; padding: 0 0 8px; margin-bottom: 0; }
+        .guide-block.open > .events-section { display: block; }
+
         /* --- Weekend Events section --- */
         .events-section {
             margin-bottom: 24px;
@@ -965,73 +1018,6 @@
                 return div;
             }
 
-            // --- Top World Story ---
-            function renderTopStory(topStory) {
-                if (!topStory || !topStory.headline || !topStory.summary) return null;
-
-                // Section divider
-                var divider = document.createElement('div');
-                divider.className = 'section-divider';
-                divider.innerHTML = '<hr class="rule">' +
-                    '<div class="section-label"><span class="section-emoji">\uD83C\uDF0D</span> Top Story in the World</div>' +
-                    '<hr class="rule">';
-
-                var item = document.createElement('article');
-                item.className = 'top-story';
-
-                var headlineRow = document.createElement('div');
-                headlineRow.className = 'top-story-headline-row';
-
-                var title = document.createElement('span');
-                title.className = 'top-story-title';
-                title.textContent = topStory.headline;
-                headlineRow.appendChild(title);
-
-                var deck = document.createElement('div');
-                deck.className = 'top-story-deck';
-                deck.textContent = getFirstSentence(topStory.summary);
-                headlineRow.appendChild(deck);
-
-                // Sources byline
-                var sourcesDiv = document.createElement('div');
-                sourcesDiv.className = 'top-story-sources';
-                if (topStory.sources && topStory.sources.length > 0) {
-                    sourcesDiv.textContent = topStory.sources.map(function(s) { return s.name; }).join(' | ');
-                }
-                headlineRow.appendChild(sourcesDiv);
-
-                headlineRow.addEventListener('click', function() {
-                    item.classList.toggle('open');
-                });
-
-                var body = document.createElement('div');
-                body.className = 'top-story-body';
-                body.innerHTML = summaryToHTMLWithDropCap(topStory.summary);
-
-                // Source links
-                if (topStory.sources && topStory.sources.length > 0) {
-                    var sourceLinks = document.createElement('div');
-                    sourceLinks.className = 'top-story-source-links';
-                    var linksHTML = 'Sources: ';
-                    for (var i = 0; i < topStory.sources.length; i++) {
-                        if (i > 0) linksHTML += ' &middot; ';
-                        linksHTML += '<a href="' + escapeHTML(topStory.sources[i].url) +
-                            '" target="_blank" rel="noopener noreferrer">' +
-                            escapeHTML(topStory.sources[i].name) + '</a>';
-                    }
-                    sourceLinks.innerHTML = linksHTML;
-                    body.appendChild(sourceLinks);
-                }
-
-                item.appendChild(headlineRow);
-                item.appendChild(body);
-
-                var frag = document.createDocumentFragment();
-                frag.appendChild(divider);
-                frag.appendChild(item);
-                return frag;
-            }
-
             // --- Lead Story ---
             function renderLeadStory(story, dateStr, idx) {
                 var item = document.createElement('article');
@@ -1246,21 +1232,48 @@
             }
 
             // --- Weekend Events (metro guide and Parker & Douglas County guide) ---
-            function renderEventsSection(events, label, emoji) {
+            // collapsible: render as a closed bar (arrow, name, count) that
+            // expands on tap. Used for the regional week-ahead guides.
+            function renderEventsSection(events, label, emoji, collapsible) {
                 if (!events || events.length === 0) return null;
                 var frag = document.createDocumentFragment();
+                var block = null;
 
-                var divider = document.createElement('div');
-                divider.className = 'section-divider';
-                divider.innerHTML = '<hr class="rule">' +
-                    '<div class="section-label"><span class="section-emoji">' + emoji + '</span> ' + escapeHTML(label) + '</div>' +
-                    '<hr class="rule">';
-                frag.appendChild(divider);
+                if (collapsible) {
+                    block = document.createElement('div');
+                    block.className = 'guide-block';
+                    var toggle = document.createElement('div');
+                    toggle.className = 'guide-toggle';
+                    toggle.setAttribute('role', 'button');
+                    toggle.setAttribute('tabindex', '0');
+                    toggle.setAttribute('aria-expanded', 'false');
+                    toggle.innerHTML = '<span class="guide-arrow">&#9654;</span>' +
+                        '<span class="section-emoji">' + emoji + '</span>' +
+                        '<span class="guide-title">' + escapeHTML(label) + '</span>' +
+                        '<span class="guide-count">' + events.length + (events.length === 1 ? ' event' : ' events') + '</span>';
+                    var flip = function() {
+                        var open = block.classList.toggle('open');
+                        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                    };
+                    toggle.addEventListener('click', flip);
+                    toggle.addEventListener('keydown', function(e) {
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); }
+                    });
+                    block.appendChild(toggle);
+                } else {
+                    var divider = document.createElement('div');
+                    divider.className = 'section-divider';
+                    divider.innerHTML = '<hr class="rule">' +
+                        '<div class="section-label"><span class="section-emoji">' + emoji + '</span> ' + escapeHTML(label) + '</div>' +
+                        '<hr class="rule">';
+                    frag.appendChild(divider);
+                }
 
                 var section = document.createElement('div');
                 section.className = 'events-section';
 
-                var areaLabels = { 'parker': 'In Parker', 'douglas county': 'Around Douglas County' };
+                var areaLabels = { 'parker': 'In Parker', 'douglas county': 'Around Douglas County',
+                                   'brighton': 'In Brighton', 'adams county': 'Around Adams County' };
                 var lastArea = null;
 
                 for (var i = 0; i < events.length; i++) {
@@ -1320,7 +1333,12 @@
                     section.appendChild(item);
                 }
 
-                frag.appendChild(section);
+                if (block) {
+                    block.appendChild(section);
+                    frag.appendChild(block);
+                } else {
+                    frag.appendChild(section);
+                }
                 return frag;
             }
 
@@ -1332,7 +1350,7 @@
 
                 var header = document.createElement('div');
                 header.className = 'day-header';
-                var storyCount = (data.stories ? data.stories.length : 0) + (data.topStory ? 1 : 0);
+                var storyCount = data.stories ? data.stories.length : 0;
                 var countWord = storyCount === 1 ? 'story' : 'stories';
                 header.innerHTML = '<span class="day-arrow">&#9654;</span>' +
                     '<span class="day-date">' + escapeHTML(data.dateFormatted) + '</span>' +
@@ -1351,16 +1369,16 @@
                     content.appendChild(weatherEl);
                 }
 
-                // Top World Story
-                var topStoryEl = renderTopStory(data.topStory);
-                if (topStoryEl) {
-                    content.appendChild(topStoryEl);
-                }
-
                 // Parker & Douglas County Week Ahead (Friday only, Friday through next Friday)
-                var parkerEl = renderEventsSection(data.parkerEvents, 'Parker & Douglas County Week Ahead', '\uD83D\uDCCD');
+                var parkerEl = renderEventsSection(data.parkerEvents, 'Parker & Douglas County Week Ahead', '\uD83D\uDCCD', true);
                 if (parkerEl) {
                     content.appendChild(parkerEl);
+                }
+
+                // Brighton & Adams County Week Ahead (Friday only, Friday through next Friday)
+                var brightonEl = renderEventsSection(data.brightonEvents, 'Brighton & Adams County Week Ahead', '\uD83D\uDCCD', true);
+                if (brightonEl) {
+                    content.appendChild(brightonEl);
                 }
 
                 // Metro Weekend Activity Guide (Friday only)
