@@ -130,8 +130,8 @@ def claude_message(client, messages, max_tokens, label, system=None):
 
 
 # --- Budget Safety Limits ---
-MAX_BRAVE_QUERIES_PER_RUN = 65  # hard cap on search API calls per run (~34/day, ~52 on Fridays)
-MAX_ANTHROPIC_CALLS_PER_RUN = 8  # news (+2 retries) + metro events (Fri) + Parker events (Fri) + top story
+MAX_BRAVE_QUERIES_PER_RUN = 70  # hard cap on search API calls per run (~32/day, ~56 on Fridays)
+MAX_ANTHROPIC_CALLS_PER_RUN = 8  # news (+2 retries) + metro events (Fri) + Parker and Brighton guides (Fri)
 brave_query_count = 0
 anthropic_call_count = 0
 
@@ -369,11 +369,99 @@ PARKER_EXCLUDE_PATTERN = re.compile(
     r"\b(meeting|hearing|commission|council|study session|work session|"
     r"public notice|advisory board|fair board|review board|board of|"
     r"ribbon cutting|lunch bunch|networking|certification|symposium|summit|conference|"
+    r"licensing|application process|"
     r"canceled|cancelled)\b",
     re.I,
 )
 
 PARKER_SYSTEM_PROMPT = """You are the events editor for 303 News, a Denver metro daily digest. You curate the Parker & Douglas County Week Ahead guide for readers who live in Parker, Colorado. Be factual and helpful. No editorializing, no emojis."""
+
+
+# --- Brighton & Adams County Week Ahead (Friday only, added 2026-12-05) ---
+# Same machinery and window as the Parker guide, fed by Adams County sources.
+# Verified 2026-12-05: Brighton and Westminster run CivicPlus (iCal by catID),
+# Adams County runs The Events Calendar (iCal), Anythink Libraries runs
+# Communico (JSON from eeventcaldata). Not usable: Brighton Chamber (403 to
+# scripts), Thornton and Northglenn (no machine-readable calendar), Commerce
+# City (403), Patch Brighton (no events listed).
+BRIGHTON_FEED_SOURCES = [
+    # Brighton
+    {"source": "City of Brighton", "kind": "civicplus_ics", "area": "Brighton",
+     "url": "https://www.brightonco.gov/common/modules/iCalendar/iCalendar.aspx?catID=14&feed=calendar",
+     "link_base": "https://www.brightonco.gov/Calendar.aspx?EID="},
+    {"source": "Brighton Recreation Center", "kind": "civicplus_ics", "area": "Brighton",
+     "url": "https://www.brightonco.gov/common/modules/iCalendar/iCalendar.aspx?catID=24&feed=calendar",
+     "link_base": "https://www.brightonco.gov/Calendar.aspx?EID="},
+    {"source": "Brighton Parks & Recreation", "kind": "civicplus_ics", "area": "Brighton",
+     "url": "https://www.brightonco.gov/common/modules/iCalendar/iCalendar.aspx?catID=34&feed=calendar",
+     "link_base": "https://www.brightonco.gov/Calendar.aspx?EID="},
+    {"source": "The Armory Performing Arts Center", "kind": "civicplus_ics", "area": "Brighton",
+     "url": "https://www.brightonco.gov/common/modules/iCalendar/iCalendar.aspx?catID=33&feed=calendar",
+     "link_base": "https://www.brightonco.gov/Calendar.aspx?EID="},
+    # Adams County
+    {"source": "Anythink Libraries", "kind": "communico", "area": "auto", "max": 25,
+     "url": "https://events.anythinklibraries.org/eeventcaldata"},
+    {"source": "Adams County", "kind": "tribe_ics", "area": "auto",
+     "url": "https://adamscountyco.gov/events/?ical=1"},
+    {"source": "City of Westminster", "kind": "civicplus_ics", "area": "Adams County",
+     "url": "https://www.westminsterco.gov/common/modules/iCalendar/iCalendar.aspx?catID=14&feed=calendar",
+     "link_base": "https://www.westminsterco.gov/Calendar.aspx?EID="},
+    {"source": "Westminster Parks & Recreation", "kind": "civicplus_ics", "area": "Adams County",
+     "url": "https://www.westminsterco.gov/common/modules/iCalendar/iCalendar.aspx?catID=25&feed=calendar",
+     "link_base": "https://www.westminsterco.gov/Calendar.aspx?EID="},
+    {"source": "Westminster Nature Programs", "kind": "civicplus_ics", "area": "Adams County",
+     "url": "https://www.westminsterco.gov/common/modules/iCalendar/iCalendar.aspx?catID=33&feed=calendar",
+     "link_base": "https://www.westminsterco.gov/Calendar.aspx?EID="},
+    {"source": "Barr Lake State Park", "kind": "cpw_park", "area": "Adams County",
+     "url": "https://cpw.state.co.us/state-parks/barr-lake-state-park",
+     "location": "Barr Lake State Park, Brighton"},
+]
+
+BRIGHTON_EVENT_QUERIES = [
+    "Brighton Colorado events this weekend",
+    "Brighton Colorado events this week",
+    "things to do in Brighton CO",
+    "Adams County Colorado events this week",
+    "Thornton Commerce City Northglenn Westminster Colorado events this weekend",
+    "Brighton Thornton Commerce City family kids events this week",
+]
+
+# Towns and places inside Adams County (lowercase, for venue matching)
+ADAMS_COUNTY_PLACES = [
+    "brighton", "thornton", "commerce city", "northglenn", "westminster",
+    "federal heights", "henderson", "bennett", "strasburg", "watkins",
+    "todd creek", "welby", "derby", "dupont", "barr lake",
+]
+
+# Brave returns results for the other Brightons (England, Michigan,
+# Massachusetts, New York, Australia, ...). Drop any that name one of them.
+OTHER_BRIGHTON_PATTERN = re.compile(
+    r"\b(england|uk|united kingdom|sussex|hove|michigan|massachusetts|boston|"
+    r"new york|rochester|australia|victoria|melbourne|tennessee|alabama|illinois|"
+    r"ontario|brighton,? (?:mi|ma|ny|tn|al|il|uk))\b",
+    re.I,
+)
+
+BRIGHTON_SYSTEM_PROMPT = """You are the events editor for 303 News, a Denver metro daily digest. You curate the Brighton & Adams County Week Ahead guide for readers who live in Brighton, Colorado. Be factual and helpful. No editorializing, no emojis."""
+
+# One entry per regional guide. Order is the order they appear on Fridays.
+REGION_GUIDES = [
+    {"key": "parker", "json_key": "parkerEvents", "label": "Parker & Douglas County",
+     "home": "Parker", "county": "Douglas County", "places": DOUGLAS_COUNTY_PLACES,
+     "sources": PARKER_FEED_SOURCES, "queries": PARKER_EVENT_QUERIES,
+     "other_town": OTHER_PARKER_PATTERN, "system": PARKER_SYSTEM_PROMPT,
+     "nearby": "Castle Rock, Highlands Ranch, Lone Tree, Castle Pines, Larkspur, Sedalia, Franktown, Roxborough",
+     "must_include": "Parker Arts shows at the PACE Center and The Schoolhouse Theater are must-includes whenever they fall inside the window.",
+     "other_towns": "There are other towns named Parker in Kansas, Arizona, South Dakota, and Texas"},
+    {"key": "brighton", "json_key": "brightonEvents", "label": "Brighton & Adams County",
+     "home": "Brighton", "county": "Adams County", "places": ADAMS_COUNTY_PLACES,
+     "sources": BRIGHTON_FEED_SOURCES, "queries": BRIGHTON_EVENT_QUERIES,
+     "other_town": OTHER_BRIGHTON_PATTERN, "system": BRIGHTON_SYSTEM_PROMPT,
+     "nearby": "Thornton, Commerce City, Northglenn, Westminster, Federal Heights, Henderson, Bennett, Strasburg, Barr Lake",
+     "must_include": "City of Brighton community events (parades, tree lightings, markets, festivals) and shows at The Armory Performing Arts Center are must-includes whenever they fall inside the window.",
+     "other_towns": "There are other places named Brighton in England, Michigan, Massachusetts, New York, and Australia"},
+]
+REGIONS = {r["key"]: r for r in REGION_GUIDES}
 
 # Preferred sources for article fetching (most reliable HTML)
 PREFERRED_SOURCES = [
@@ -950,404 +1038,6 @@ def get_daily_joke(date_str):
     return {"comedian": joke["comedian"], "joke": joke["joke"]}
 
 
-# --- Top World Story ---
-
-GOOGLE_NEWS_RSS_URL = "https://news.google.com/rss"
-
-# Sources to prefer for world news article fetching
-WORLD_NEWS_PREFERRED = [
-    "apnews.com", "reuters.com", "bbc.com", "bbc.co.uk",
-    "nytimes.com", "washingtonpost.com", "theguardian.com",
-    "cbsnews.com", "nbcnews.com", "abcnews.go.com",
-    "aljazeera.com", "npr.org", "politico.com", "bloomberg.com",
-]
-
-# Sources to deprioritize (entertainment, clickbait)
-WORLD_NEWS_NOISE = [
-    "tmz.com", "eonline.com", "people.com", "usmagazine.com",
-    "buzzfeed.com", "dailymail.co.uk", "pagesix.com",
-    "gizmodo.com", "lifehacker.com", "kotaku.com",
-]
-
-TOP_STORY_SYSTEM_PROMPT = """You are the international desk editor for 303 News, a Denver metro daily digest. You write detailed, factual summaries of major world and national news stories. Clean newspaper style. No editorializing, no emojis."""
-
-
-def fetch_google_news_rss():
-    """Fetch and parse Google News RSS feed. Returns list of {title, link, source, pub_date}."""
-    print("  Fetching Google News RSS...")
-    try:
-        result = subprocess.run(
-            ["curl", "-sL", GOOGLE_NEWS_RSS_URL,
-             "-H", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-             "--max-time", "15"],
-            capture_output=True, text=True, timeout=20,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            print("  Google News RSS fetch failed (curl error)")
-            return []
-
-        root = ET.fromstring(result.stdout)
-        items = root.findall(".//item")
-        print(f"  Google News RSS: {len(items)} items")
-
-        entries = []
-        for item in items[:20]:  # top 20 is plenty
-            title_el = item.find("title")
-            link_el = item.find("link")
-            pub_el = item.find("pubDate")
-            if title_el is None or link_el is None:
-                continue
-
-            raw_title = title_el.text or ""
-            # Google News format: "Headline text - Source Name"
-            if " - " in raw_title:
-                parts = raw_title.rsplit(" - ", 1)
-                headline = parts[0].strip()
-                source = parts[1].strip()
-            else:
-                headline = raw_title.strip()
-                source = "Unknown"
-
-            entries.append({
-                "title": headline,
-                "link": link_el.text or "",
-                "source": source,
-                "pub_date": pub_el.text if pub_el is not None else "",
-            })
-
-        return entries
-
-    except Exception as e:
-        print(f"  Google News RSS failed: {e}")
-        return []
-
-
-def resolve_google_news_url(google_url):
-    """Resolve a Google News redirect URL to the actual article URL."""
-    if "news.google.com" not in google_url:
-        return google_url
-    try:
-        result = subprocess.run(
-            ["curl", "-sI", "-L", google_url,
-             "-H", "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
-             "--max-time", "10", "--max-redirs", "5"],
-            capture_output=True, text=True, timeout=15,
-        )
-        # Look for the final Location header
-        final_url = google_url
-        for line in result.stdout.split("\n"):
-            line = line.strip()
-            if line.lower().startswith("location:"):
-                candidate = line.split(":", 1)[1].strip()
-                if "news.google.com" not in candidate:
-                    final_url = candidate
-        return final_url
-    except Exception:
-        return google_url
-
-
-def cluster_headlines(entries):
-    """Group RSS entries by topic similarity. Returns list of clusters (each a list of entries)."""
-    clusters = []
-    used = set()
-
-    for i, entry in enumerate(entries):
-        if i in used:
-            continue
-        cluster = [entry]
-        used.add(i)
-        for j, other in enumerate(entries):
-            if j in used:
-                continue
-            # Check headline similarity
-            sim = SequenceMatcher(
-                None, entry["title"].lower(), other["title"].lower()
-            ).ratio()
-            if sim > 0.35:
-                cluster.append(other)
-                used.add(j)
-                continue
-            # Check keyword overlap
-            words_a = extract_significant_words(entry["title"])
-            words_b = extract_significant_words(other["title"])
-            shared = words_a & words_b
-            if len(shared) >= 3:
-                cluster.append(other)
-                used.add(j)
-        clusters.append(cluster)
-
-    return clusters
-
-
-def score_cluster(cluster):
-    """Score a cluster by source diversity and news quality."""
-    sources = set(e["source"] for e in cluster)
-    # Bonus for preferred news sources
-    preferred_count = sum(
-        1 for s in sources
-        if any(p in s.lower() for p in ["ap ", "reuters", "bbc", "nyt", "washington post",
-                                         "cbs", "nbc", "abc", "guardian", "npr", "bloomberg"])
-    )
-    # Penalty for noise sources
-    noise_count = sum(
-        1 for e in cluster
-        if any(n in e.get("link", "").lower() for n in WORLD_NEWS_NOISE)
-    )
-    return len(sources) * 2 + preferred_count - noise_count * 3
-
-
-def fetch_top_world_story(brave_key, target_date_str):
-    """Identify and summarize the top world news story using Google News RSS + Brave verification."""
-    global anthropic_call_count, brave_query_count
-
-    # Step 1: Get Google News RSS entries
-    entries = fetch_google_news_rss()
-    if not entries:
-        print("  No Google News entries, falling back to Brave-only")
-        entries = []
-
-    # Step 2: Cluster by topic
-    clusters = cluster_headlines(entries)
-    if clusters:
-        # Score and sort
-        scored = [(score_cluster(c), c) for c in clusters]
-        scored.sort(key=lambda x: x[0], reverse=True)
-        top_cluster = scored[0][1]
-        print(f"  Top cluster ({len(top_cluster)} articles, score {scored[0][0]}):")
-        for e in top_cluster[:5]:
-            print(f"    - [{e['source']}] {e['title'][:80]}")
-    else:
-        top_cluster = []
-
-    # Step 3: Verify/supplement with Brave News search
-    if top_cluster:
-        # Extract key terms from the top cluster for verification
-        all_words = set()
-        for e in top_cluster[:3]:
-            all_words |= extract_significant_words(e["title"])
-        # Pick the 3-4 most common significant words
-        word_freq = {}
-        for e in top_cluster:
-            for w in extract_significant_words(e["title"]):
-                word_freq[w] = word_freq.get(w, 0) + 1
-        top_terms = sorted(word_freq, key=word_freq.get, reverse=True)[:4]
-        verify_query = " ".join(top_terms)
-    else:
-        verify_query = "top news today breaking"
-
-    print(f"  Brave verification query: '{verify_query}'")
-    brave_results = []
-    if brave_query_count < MAX_BRAVE_QUERIES_PER_RUN:
-        brave_results = brave_news_search(verify_query, brave_key, count=10, freshness="pd")
-        time.sleep(0.3)
-
-    # Also try a broader query if we have budget
-    if brave_query_count < MAX_BRAVE_QUERIES_PER_RUN:
-        broad = brave_news_search("top world news today", brave_key, count=10, freshness="pd")
-        brave_results.extend(broad)
-        time.sleep(0.3)
-
-    # Merge Brave results into our entry pool
-    for br in brave_results:
-        # Skip if it's noise
-        if any(n in br["url"] for n in WORLD_NEWS_NOISE):
-            continue
-        entries.append({
-            "title": br["title"],
-            "link": br["url"],
-            "source": br["source"],
-            "pub_date": "",
-            "snippet": br.get("snippet", ""),
-        })
-
-    # Re-cluster with the combined pool
-    if brave_results:
-        all_clusters = cluster_headlines(entries)
-        scored = [(score_cluster(c), c) for c in all_clusters]
-        scored.sort(key=lambda x: x[0], reverse=True)
-        top_cluster = scored[0][1]
-        print(f"  Final top cluster ({len(top_cluster)} articles, score {scored[0][0]}):")
-        for e in top_cluster[:5]:
-            print(f"    - [{e['source']}] {e['title'][:80]}")
-
-    if not top_cluster:
-        print("  Could not identify a top world story")
-        return None
-
-    # Step 4: Fetch full article text from the best sources in the cluster
-    # Prefer major wire services and newspapers
-    sorted_entries = sorted(
-        top_cluster,
-        key=lambda e: (
-            1 if any(p in e.get("link", "").lower() for p in WORLD_NEWS_PREFERRED) else 0
-        ),
-        reverse=True,
-    )
-
-    article_texts = []
-    sources_used = []
-    for entry in sorted_entries[:8]:  # try up to 8
-        url = entry["link"]
-        # Resolve Google News redirect URLs
-        if "news.google.com" in url:
-            url = resolve_google_news_url(url)
-            if "news.google.com" in url:
-                continue  # couldn't resolve
-        text = fetch_article_text(url)
-        via_cache = False
-        # If direct fetch failed, try Google Cache
-        if not text or len(text) <= 200:
-            text = fetch_article_text_cached(url)
-            via_cache = True
-        if text and len(text) > 200:
-            article_texts.append({
-                "source": entry["source"],
-                "url": url,
-                "text": text,
-            })
-            sources_used.append({"name": entry["source"], "url": url})
-            label = " (via cache)" if via_cache else ""
-            print(f"    Fetched {len(text)} chars from {entry['source']}{label}")
-            if len(article_texts) >= 3:
-                break
-        time.sleep(0.3)
-
-    # Fallback: if no article text, use headlines + snippets from the cluster
-    using_snippet_fallback = False
-    if not article_texts:
-        print("  Could not fetch article text -- falling back to headlines + snippets")
-        using_snippet_fallback = True
-        for entry in sorted_entries[:8]:
-            snippet = entry.get("snippet", "")
-            url = entry["link"]
-            if "news.google.com" in url:
-                url = resolve_google_news_url(url)
-            if snippet and len(snippet) > 30:
-                article_texts.append({
-                    "source": entry["source"],
-                    "url": url if "news.google.com" not in url else entry["link"],
-                    "text": f"Headline: {entry['title']}\n{snippet}",
-                })
-                if url and "news.google.com" not in url:
-                    sources_used.append({"name": entry["source"], "url": url})
-            elif entry["title"]:
-                article_texts.append({
-                    "source": entry["source"],
-                    "url": url if "news.google.com" not in url else entry["link"],
-                    "text": f"Headline: {entry['title']}",
-                })
-                if url and "news.google.com" not in url:
-                    sources_used.append({"name": entry["source"], "url": url})
-        if not sources_used:
-            # Last resort: use Google News links as sources
-            for entry in sorted_entries[:3]:
-                sources_used.append({"name": entry["source"], "url": entry["link"]})
-        print(f"    Assembled {len(article_texts)} headline/snippet entries for fallback")
-
-    if not article_texts:
-        print("  No article texts or snippets available for top story")
-        return None
-
-    # Step 5: Send to Claude for detailed summary
-    anthropic_call_count += 1
-    if anthropic_call_count > MAX_ANTHROPIC_CALLS_PER_RUN:
-        print(f"  LIMIT: Anthropic call cap reached. Skipping top story.")
-        return None
-
-    source_blocks = []
-    for i, at in enumerate(article_texts, 1):
-        source_blocks.append(f"[SOURCE {i}: {at['source']}]\n{at['text']}")
-    sources_text = "\n\n".join(source_blocks)
-
-    # Build the representative headline from the cluster
-    representative_headline = top_cluster[0]["title"]
-
-    if using_snippet_fallback:
-        user_prompt = f"""Below are headlines and brief descriptions from {len(article_texts)} sources about the top news story of the day.
-
-Topic: {representative_headline}
-
-{sources_text}
-
----
-
-Based on these headlines and descriptions, write a summary of this story. Your summary should be 2-3 paragraphs long, with each paragraph 2-4 sentences. Cover:
-- What happened (the core facts)
-- Who is involved
-- Why it matters
-
-Also write a clear, factual headline for the story.
-
-Focus on hard news with genuine global or national significance. Write in clean newspaper style. No editorializing, no emojis. Only state facts that are clearly supported by the headlines and descriptions provided."""
-    else:
-        user_prompt = f"""Below are {len(article_texts)} articles about the top news story of the day.
-
-Topic: {representative_headline}
-
-{sources_text}
-
----
-
-Write a detailed summary of this story. Your summary must be at least 3 paragraphs long (4-5 paragraphs preferred), with each paragraph 2-4 sentences. Cover:
-- What happened (the core facts)
-- Who is involved and what they said or did
-- The broader context and background
-- Why it matters and what comes next
-
-Also write a clear, factual headline for the story.
-
-Focus on hard news with genuine global or national significance. Write in clean newspaper style. No editorializing, no emojis.
-
-Return ONLY a JSON object with these fields:
-- "headline": clear factual headline
-- "summary": the full multi-paragraph summary with \\n\\n between paragraphs
-
-Return ONLY the JSON object, no other text."""
-
-    client = anthropic.Anthropic()
-    try:
-        raw_text, response, cost = claude_message(
-            client, [{"role": "user", "content": user_prompt}], max_tokens=4000,
-            label="Top story", system=TOP_STORY_SYSTEM_PROMPT,
-        )
-        usage = response.usage
-        print(f"  Top story summary: {usage.input_tokens + usage.output_tokens} tokens, ${cost:.4f}")
-
-        # Parse JSON
-        result = None
-        try:
-            result = json.loads(raw_text)
-        except json.JSONDecodeError:
-            pass
-        if not result:
-            match = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", raw_text, re.DOTALL)
-            if match:
-                try:
-                    result = json.loads(match.group(1))
-                except json.JSONDecodeError:
-                    pass
-        if not result:
-            match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-            if match:
-                try:
-                    result = json.loads(match.group(0))
-                except json.JSONDecodeError:
-                    pass
-
-        if not result or "headline" not in result or "summary" not in result:
-            print(f"  Failed to parse top story JSON")
-            return None
-
-        # Attach source list
-        result["sources"] = sources_used
-        print(f"  Top story: {result['headline'][:70]}")
-        return result
-
-    except Exception as e:
-        print(f"  Top story summarization failed: {e}")
-        return None
-
-
 def fetch_weather_forecast(target_date_str):
     """Fetch Denver weather forecast from Open-Meteo with current conditions and extended detail."""
     print("  Fetching Open-Meteo forecast...")
@@ -1792,10 +1482,12 @@ def _ics_time(val):
 
 
 def _resolve_area(src, location):
-    """Source area, or for 'auto' sources: Parker if the venue is in Parker."""
+    """Source area, or for 'auto' sources: the region's home town if the venue
+    is there, else the region's county."""
     if src.get("area") != "auto":
         return src["area"]
-    return "Parker" if "parker" in (location or "").lower() else "Douglas County"
+    home = src.get("home", "Parker")
+    return home if home.lower() in (location or "").lower() else src.get("county", "Douglas County")
 
 
 def _ics_to_events(text, src):
@@ -1992,7 +1684,7 @@ def _eventbrite_to_events(html, src):
                 loc = ev.get("location") or {}
                 addr = loc.get("address") or {}
                 city = (addr.get("addressLocality") or "").strip()
-                if city.lower() not in DOUGLAS_COUNTY_PLACES:
+                if city.lower() not in src.get("places", DOUGLAS_COUNTY_PLACES):
                     continue
                 start = _ics_date((ev.get("startDate") or "").replace("-", ""))
                 if not start:
@@ -2005,7 +1697,7 @@ def _eventbrite_to_events(html, src):
                     "location": _clean_text(f"{venue}, {city}", 120),
                     "description": _clean_text(ev.get("description", ""), 300),
                     "url": ev.get("url", src["url"]), "source": src["source"],
-                    "area": "Parker" if city.lower() == "parker" else "Douglas County",
+                    "area": _resolve_area({**src, "area": "auto"}, city),
                 })
     return out
 
@@ -2014,7 +1706,8 @@ def _dougcosocial_to_events(html, src):
     """dougcosocial.com/events: one <article> per event with an ISO <time>,
     an <h3> title inside the event link, and the town in the link path."""
     soup = BeautifulSoup(html, "html.parser")
-    place_re = re.compile(r"([^,|]{3,80}?)\s*,\s*(" + "|".join(re.escape(p) for p in DOUGLAS_COUNTY_PLACES) + r")\b", re.I)
+    places = src.get("places", DOUGLAS_COUNTY_PLACES)
+    place_re = re.compile(r"([^,|]{3,80}?)\s*,\s*(" + "|".join(re.escape(p) for p in places) + r")\b", re.I)
     out = []
     for card in soup.select("article"):
         tm = card.select_one("time[datetime]")
@@ -2028,7 +1721,7 @@ def _dougcosocial_to_events(html, src):
             continue
         href = a.get("href", "")
         town = href.split("/events/")[1].split("/")[0].replace("-", " ") if "/events/" in href else ""
-        if town and town not in DOUGLAS_COUNTY_PLACES:
+        if town and town not in places:
             continue
         body = card.select_one("div.p-4") or card
         text = body.get_text(" ", strip=True)
@@ -2050,7 +1743,7 @@ def _dougcosocial_to_events(html, src):
             "description": _clean_text(desc, 300),
             "url": href if href.startswith("http") else "https://dougcosocial.com" + href,
             "source": src["source"],
-            "area": "Parker" if town == "parker" or "parker" in location.lower() else "Douglas County",
+            "area": _resolve_area({**src, "area": "auto"}, f"{town} {location}"),
         })
     return out
 
@@ -2074,7 +1767,7 @@ def _patch_to_events(html, src):
             start = _ics_date((ev.get("dateForGroupBy") or "").replace("-", ""))
             addr = ev.get("address") or {}
             city = (addr.get("city") or "").strip()
-            if not start or city.lower() not in DOUGLAS_COUNTY_PLACES:
+            if not start or city.lower() not in src.get("places", DOUGLAS_COUNTY_PLACES):
                 continue
             location = addr.get("patchAmAddressStr") or f"{addr.get('name', '')}, {city}"
             out.append({
@@ -2117,20 +1810,72 @@ def _cpw_park_to_events(html, src, year):
     return out
 
 
-def gather_parker_feed_events(fri, end):
-    """Fetch every configured Parker/Douglas County source and return the
+def _communico_events(src, start, end):
+    """Communico library calendars (Anythink) serve their events as JSON from
+    eeventcaldata. Library branches sort with the region's home town first so
+    the per-source cap keeps them."""
+    req = json.dumps({"date": start.isoformat(), "days": (end - start).days + 1,
+                      "locations": [], "ages": [], "types": []})
+    try:
+        resp = requests.get(src["url"], params={"event_type": 0, "req": req},
+                            headers=FEED_HEADERS, timeout=25)
+        if resp.status_code != 200:
+            print(f"    HTTP {resp.status_code} from {src['url']}")
+            return []
+        data = resp.json()
+    except Exception as e:
+        print(f"    Failed to fetch {src['url']}: {e}")
+        return []
+    home = src.get("home", "").lower()
+    out = []
+    for ev in data if isinstance(data, list) else []:
+        if (ev.get("event_type") or "").upper() not in ("INPERSON", ""):
+            continue  # skip online-only programs
+        st = _ics_date((ev.get("raw_start_time") or "")[:10].replace("-", ""))
+        if not st:
+            continue
+        en = _ics_date((ev.get("raw_end_time") or "")[:10].replace("-", "")) or st
+        def t(v):
+            v = (v or "").replace("-", "").replace(":", "").replace(" ", "T")
+            return _ics_time(v)
+        s_t, e_t = t(ev.get("raw_start_time")), t(ev.get("raw_end_time"))
+        all_day = s_t == "12:00 AM" and e_t in ("11:59 PM", "")
+        time_str = "" if all_day else (s_t + (f" - {e_t}" if e_t and e_t != s_t else ""))
+        branch = ev.get("location") or ev.get("library") or "Anythink Libraries"
+        tags = ev.get("tags") or ""
+        desc = _clean_text(f"{ev.get('description') or ''} [{tags}; {ev.get('ages') or 'all ages'}]", 300)
+        # "Tales to Tails 10:15" style slot titles collapse into one event
+        title = re.sub(r"\s+\d{1,2}:\d{2}\s*([ap]\.?m\.?)?$", "", _clean_text(ev.get("title", "")), flags=re.I)
+        out.append({
+            "title": title,
+            "start": st, "end": en, "time": time_str,
+            "location": _clean_text(branch, 120),
+            "description": desc,
+            "url": ev.get("url") or "https://www.anythinklibraries.org/events/",
+            "source": src["source"], "area": _resolve_area(src, branch),
+        })
+    out.sort(key=lambda e: 0 if home and home in e["location"].lower() else 1)
+    return out
+
+
+def gather_region_feed_events(region, fri, end):
+    """Fetch every source configured for a regional guide and return the
     normalized events that fall inside the fri..end window (inclusive)."""
     events = []
-    for src in PARKER_FEED_SOURCES:
+    for src in region["sources"]:
+        # Sources learn their region so "auto" areas and town filters resolve
+        src = {**src, "home": region["home"], "county": region["county"], "places": region["places"]}
         try:
             kind = src["kind"]
             if kind == "parkerarts":
                 found = _parkerarts_events(src, fri, end)
+            elif kind == "communico":
+                found = _communico_events(src, fri, end)
             else:
                 text = _fetch_feed(src["url"])
                 if not text:
                     continue
-            if kind == "parkerarts":
+            if kind in ("parkerarts", "communico"):
                 pass
             elif kind in ("civicplus_ics", "tribe_ics"):
                 found = _ics_to_events(text, src)
@@ -2179,24 +1924,25 @@ def gather_parker_feed_events(fri, end):
         if key not in seen or len(e["description"]) > len(seen[key]["description"]):
             seen[key] = e
     unique = list(seen.values())
-    unique.sort(key=lambda e: (0 if e["area"] == "Parker" else 1, e["start"], e["title"]))
+    unique.sort(key=lambda e: (0 if e["area"] == region["home"] else 1, e["start"], e["title"]))
     return unique
 
 
-def fetch_parker_events(brave_key, target_date_str, metro_titles=None):
-    """Build the Parker & Douglas County weekend guide: direct calendar feeds
-    plus a few Brave searches, curated by Claude. target_date_str must be a Friday."""
+def fetch_region_events(region, brave_key, target_date_str, metro_titles=None):
+    """Build one regional week-ahead guide: direct calendar feeds plus a few
+    Brave searches, curated by Claude. target_date_str must be a Friday."""
     fri = datetime.date.fromisoformat(target_date_str)
     end = fri + datetime.timedelta(days=PARKER_GUIDE_DAYS)
+    home, label = region["home"], region["label"]
 
-    print(f"  Fetching Parker & Douglas County calendar feeds ({fri} through {end})...")
-    feed_events = gather_parker_feed_events(fri, end)
+    print(f"  Fetching {label} calendar feeds ({fri} through {end})...")
+    feed_events = gather_region_feed_events(region, fri, end)
     print(f"  {len(feed_events)} events in window from feeds "
-          f"({sum(1 for e in feed_events if e['area'] == 'Parker')} in Parker)")
+          f"({sum(1 for e in feed_events if e['area'] == home)} in {home})")
 
-    print("  Searching for Parker & Douglas County weekend roundups...")
+    print(f"  Searching for {label} roundups...")
     search_results = []
-    for query in PARKER_EVENT_QUERIES:
+    for query in region["queries"]:
         if brave_query_count >= MAX_BRAVE_QUERIES_PER_RUN:
             break
         print(f"    Searching: {query}")
@@ -2211,16 +1957,16 @@ def fetch_parker_events(brave_key, target_date_str, metro_titles=None):
         if norm in seen_urls or not r.get("url"):
             continue
         seen_urls.add(norm)
-        if OTHER_PARKER_PATTERN.search(r["title"] + " " + r.get("snippet", "") + " " + r["url"]):
+        if region["other_town"].search(r["title"] + " " + r.get("snippet", "") + " " + r["url"]):
             dropped += 1
             continue
         unique_results.append(r)
     if dropped:
-        print(f"  Dropped {dropped} search results about a Parker outside Colorado")
+        print(f"  Dropped {dropped} search results about a {home} outside Colorado")
     # Favor results that name the area in the title or snippet
     def _local_score(r):
         text = (r["title"] + " " + r.get("snippet", "")).lower()
-        return -sum(text.count(p) for p in DOUGLAS_COUNTY_PLACES)
+        return -sum(text.count(p) for p in region["places"])
     unique_results.sort(key=_local_score)
     fetch_limit = min(8, len(unique_results))
     for r in unique_results[:fetch_limit]:
@@ -2228,15 +1974,15 @@ def fetch_parker_events(brave_key, target_date_str, metro_titles=None):
     print(f"  {len(unique_results)} unique search results, {fetch_limit} fetched")
 
     if not feed_events and not unique_results:
-        print("  No Parker/Douglas County sources returned anything")
+        print(f"  No {label} sources returned anything")
         return []
 
-    events = curate_parker_events(feed_events, unique_results[:fetch_limit], target_date_str, metro_titles)
+    events = curate_region_events(region, feed_events, unique_results[:fetch_limit], target_date_str, metro_titles)
     if events:
         events = validate_event_window(events, fri, end)
         def _sort_key(e):
             parsed = _parse_date_text(e.get("date", ""), fri.year)
-            return (0 if (e.get("area") or "").lower() == "parker" else 1, parsed[0] if parsed else end)
+            return (0 if (e.get("area") or "").lower() == home.lower() else 1, parsed[0] if parsed else end)
         events.sort(key=_sort_key)
     return events
 
@@ -2255,12 +2001,13 @@ def validate_event_window(events, start, end):
     return kept
 
 
-def curate_parker_events(feed_events, search_results, target_date_str, metro_titles=None):
-    """Send feed events and search results to Claude for curation."""
+def curate_region_events(region, feed_events, search_results, target_date_str, metro_titles=None):
+    """Send one region's feed events and search results to Claude for curation."""
     global anthropic_call_count
+    home, county, label = region["home"], region["county"], region["label"]
     anthropic_call_count += 1
     if anthropic_call_count > MAX_ANTHROPIC_CALLS_PER_RUN:
-        print("  LIMIT: Anthropic call cap reached. Skipping Parker events curation.")
+        print(f"  LIMIT: Anthropic call cap reached. Skipping {label} curation.")
         return []
 
     fri = datetime.date.fromisoformat(target_date_str)
@@ -2295,17 +2042,17 @@ def curate_parker_events(feed_events, search_results, target_date_str, metro_tit
     user_prompt = f"""The week ahead ({fri_str} through {end_str}):
 {dates_list}
 
-You are building the Parker & Douglas County Week Ahead guide. The readers live in Parker, Colorado. Pick the best 10-16 things to do during these eight days: this weekend plus the weekdays that follow.
+You are building the {label} Week Ahead guide. The readers live in {home}, Colorado. Pick the best 10-16 things to do during these eight days: this weekend plus the weekdays that follow.
 
 Priority order:
-1. Events in Parker (aim for 6-10 when enough good ones exist). Parker Arts shows at the PACE Center and The Schoolhouse Theater are must-includes whenever they fall inside the window.
-2. Events elsewhere in Douglas County: Castle Rock, Highlands Ranch, Lone Tree, Castle Pines, Larkspur, Sedalia, Franktown, Roxborough
+1. Events in {home} (aim for 6-10 when enough good ones exist). {region["must_include"]}
+2. Events elsewhere in {county}: {region["nearby"]}
 
 Rules:
 - ONLY include events happening on the dates listed above. Cover the whole week, not just the weekend: weekday evening concerts, talks, markets, and family programs belong here too. An ongoing exhibit counts only if it is open during the window, and include at most one.
 - Skip government meetings, hearings, commissions, public notices, business networking, ribbon cuttings, fitness classes, certification courses, and anything that requires registering weeks in advance.
 - Prefer festivals, farmers markets, concerts, theater and comedy, family and kids events, outdoor and nature programs, library and arts events, community celebrations, races, and sports.
-- This guide is for Parker, COLORADO (Douglas County). There are other towns named Parker in Kansas, Arizona, South Dakota, and Texas; never include their events. If a SEARCH entry does not clearly place an event in Colorado, skip it.
+- This guide is for {home}, COLORADO ({county}). {region["other_towns"]}; never include their events. If a SEARCH entry does not clearly place an event in Colorado, skip it.
 - FEED entries come straight from official Colorado calendars and are reliable for dates and locations. SEARCH entries are editorial roundups; use them for extra events and details, but only include an event with a confirmed date this weekend and a venue you can name.
 - Give each event a real, specific location with the town name.{metro_note}
 
@@ -2320,30 +2067,30 @@ For each event, produce a JSON object with:
 - "time": time if known, otherwise "See event page for times"
 - "location": venue and town
 - "url": link to event info
-- "area": "Parker" or "Douglas County"
+- "area": "{home}" or "{county}"
 
-Order the array with all Parker events first (by date), then Douglas County (by date). Return ONLY a JSON array. If you cannot find at least 3 real events for this week, return an empty array []."""
+Order the array with all {home} events first (by date), then {county} (by date). Return ONLY a JSON array. If you cannot find at least 3 real events for this week, return an empty array []."""
 
     client = anthropic.Anthropic()
     try:
         raw_text, response, cost = claude_message(
             client, [{"role": "user", "content": user_prompt}], max_tokens=10000,
-            label="Parker events curation", system=PARKER_SYSTEM_PROMPT,
+            label=f"{home} events curation", system=region["system"],
         )
         usage = response.usage
-        print(f"  Parker events curation: {usage.input_tokens + usage.output_tokens} tokens, ${cost:.4f}"
+        print(f"  {home} events curation: {usage.input_tokens + usage.output_tokens} tokens, ${cost:.4f}"
               f" (stop: {response.stop_reason})")
         parsed = _try_parse_json(raw_text)
         if not isinstance(parsed, list):
             parsed = _salvage_json_objects(raw_text)
             if parsed:
-                print(f"  Parker events JSON was cut off; salvaged {len(parsed)} complete events")
+                print(f"  {home} events JSON was cut off; salvaged {len(parsed)} complete events")
             else:
-                print("  Failed to parse Parker events JSON")
+                print(f"  Failed to parse {home} events JSON")
                 return []
         return [e for e in parsed if isinstance(e, dict) and e.get("title")]
     except Exception as e:
-        print(f"  Parker events curation failed: {e}")
+        print(f"  {home} events curation failed: {e}")
         return []
 
 
@@ -2632,7 +2379,7 @@ def call_anthropic(stories, target_date_str):
     sys.exit(1)
 
 
-def write_output(stories_json, date_str, date_formatted, joke=None, weather=None, weekend_events=None, top_story=None, parker_events=None):
+def write_output(stories_json, date_str, date_formatted, joke=None, weather=None, weekend_events=None, parker_events=None, brighton_events=None):
     """Write the final JSON data file."""
     output = {
         "date": date_str,
@@ -2647,8 +2394,8 @@ def write_output(stories_json, date_str, date_formatted, joke=None, weather=None
         output["weekendEvents"] = weekend_events
     if parker_events:
         output["parkerEvents"] = parker_events
-    if top_story:
-        output["topStory"] = top_story
+    if brighton_events:
+        output["brightonEvents"] = brighton_events
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     filepath = os.path.join(OUTPUT_DIR, f"{date_str}.json")
@@ -2678,7 +2425,8 @@ def _email_events_block(heading, events):
     """Render one weekend-guide section (heading row + event rows) for the email."""
     if not events:
         return ""
-    area_labels = {"parker": "In Parker", "douglas county": "Around Douglas County"}
+    area_labels = {"parker": "In Parker", "douglas county": "Around Douglas County",
+                   "brighton": "In Brighton", "adams county": "Around Adams County"}
     rows = ""
     last_area = None
     for evt in events:
@@ -2711,7 +2459,7 @@ def _email_events_block(heading, events):
 '''
 
 
-def build_email_html(stories_json, date_str, date_formatted, joke=None, weather=None, weekend_events=None, top_story=None, parker_events=None):
+def build_email_html(stories_json, date_str, date_formatted, joke=None, weather=None, weekend_events=None, parker_events=None, brighton_events=None):
     """Build an HTML email with headlines, teasers, and deep links."""
     # Group stories by category in display order
     groups = {}
@@ -2788,39 +2536,6 @@ def build_email_html(stories_json, date_str, date_formatted, joke=None, weather=
     </td></tr>
 '''
 
-    # Build top world story HTML (appears after weather, before Denver news)
-    top_story_html = ""
-    if top_story and top_story.get("headline") and top_story.get("summary"):
-        ts_headline = top_story["headline"]
-        ts_summary = top_story["summary"]
-        # Format sources as byline
-        ts_sources = top_story.get("sources", [])
-        ts_byline = " | ".join(s["name"] for s in ts_sources) if ts_sources else ""
-        # Build paragraphs
-        ts_paragraphs = ""
-        for para in ts_summary.split("\n\n"):
-            para = para.strip()
-            if para:
-                ts_paragraphs += f'<p style="font-family: Georgia, \'Times New Roman\', serif; font-size: 15px; color: #333; line-height: 1.6; margin: 0 0 12px 0;">{para}</p>\n'
-        # Source links
-        ts_source_links = ""
-        for s in ts_sources:
-            ts_source_links += f' <a href="{s["url"]}" style="font-family: Georgia, \'Times New Roman\', serif; font-size: 12px; color: #1a3a6a; text-decoration: none;">{s["name"]}</a> &middot;'
-        if ts_source_links.endswith("&middot;"):
-            ts_source_links = ts_source_links[:-8]
-
-        top_story_html = f'''
-    <tr><td style="padding: 20px 0 8px 0; font-family: Georgia, 'Times New Roman', serif; font-size: 14px; font-weight: 700; letter-spacing: 2px; color: #444; text-transform: uppercase; border-bottom: 1px solid #ddd; border-top: 2px solid #c9a959;">TOP STORY IN THE WORLD</td></tr>
-    <tr><td style="padding: 14px 0 4px 0;">
-        <div style="font-family: Georgia, 'Times New Roman', serif; font-size: 22px; color: #1a1a1a; line-height: 1.3; font-weight: 700;">{ts_headline}</div>
-        <div style="font-family: Georgia, 'Times New Roman', serif; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: #888; text-transform: uppercase; margin-top: 6px;">{ts_byline}</div>
-    </td></tr>
-    <tr><td style="padding: 10px 0 16px 0;">
-        {ts_paragraphs}
-        <div style="margin-top: 8px; font-size: 12px; color: #888;">Sources:{ts_source_links}</div>
-    </td></tr>
-'''
-
     # Build a global index matching the site's rendering order
     story_index = 0
     sections_html = ""
@@ -2857,6 +2572,7 @@ def build_email_html(stories_json, date_str, date_formatted, joke=None, weather=
 
     # Weekend guides (Friday only): Parker & Douglas County first, then metro
     parker_html = _email_events_block("PARKER &amp; DOUGLAS COUNTY WEEK AHEAD", parker_events)
+    brighton_html = _email_events_block("BRIGHTON &amp; ADAMS COUNTY WEEK AHEAD", brighton_events)
     events_html = _email_events_block("YOUR WEEKEND ACTIVITY GUIDE", weekend_events)
 
     html = f'''<!DOCTYPE html>
@@ -2871,8 +2587,8 @@ def build_email_html(stories_json, date_str, date_formatted, joke=None, weather=
         <div style="font-family: Georgia, 'Times New Roman', serif; font-size: 14px; font-style: italic; color: #666; margin-top: 4px;">{date_formatted}</div>
     </td></tr>
 {weather_html}
-{top_story_html}
 {parker_html}
+{brighton_html}
 {events_html}
 {sections_html}
     <tr><td style="padding: 24px 0 10px 0; text-align: center; border-top: 1px solid #ddd;">
@@ -2894,7 +2610,7 @@ def build_email_html(stories_json, date_str, date_formatted, joke=None, weather=
     return html
 
 
-def send_email(stories_json, date_str, date_formatted, joke=None, weather=None, weekend_events=None, top_story=None, parker_events=None):
+def send_email(stories_json, date_str, date_formatted, joke=None, weather=None, weekend_events=None, parker_events=None, brighton_events=None):
     """Send the daily digest email via Buttondown API."""
     buttondown_key = os.environ.get("BUTTONDOWN_API_KEY")
     if not buttondown_key:
@@ -2903,7 +2619,7 @@ def send_email(stories_json, date_str, date_formatted, joke=None, weather=None, 
 
     email_html = build_email_html(stories_json, date_str, date_formatted,
                                   joke=joke, weather=weather, weekend_events=weekend_events,
-                                  top_story=top_story, parker_events=parker_events)
+                                  parker_events=parker_events, brighton_events=brighton_events)
     subject = f"303 News -- {date_formatted}"
 
     print(f"\n--- Sending Email ---")
@@ -2979,7 +2695,7 @@ def main():
     if args.parker_test:
         test_date = target_date if args.date else target_date + datetime.timedelta(days=(4 - target_date.weekday()) % 7)
         print(f"\n[Parker test] Building Parker & Douglas County guide for {test_date.isoformat()} ({test_date.strftime('%A')})")
-        parker_events = fetch_parker_events(brave_key, test_date.isoformat())
+        parker_events = fetch_region_events(REGIONS["parker"], brave_key, test_date.isoformat())
         print(f"\n{len(parker_events or [])} events:")
         print(json.dumps(parker_events, indent=2, ensure_ascii=False))
         print(f"\nBrave queries used: {brave_query_count}, Anthropic calls: {anthropic_call_count}")
@@ -3152,30 +2868,29 @@ def main():
     else:
         print("\n[Step 4d] Skipping weekend events (not Friday).")
 
-    # Step 4d-2: Parker & Douglas County weekend guide (Friday only)
-    parker_events = None
+    # Step 4d-2: Regional week-ahead guides (Friday only): Parker & Douglas
+    # County, then Brighton & Adams County
+    region_events = {}
     if friday_obj.weekday() == 4:  # Friday
-        print("\n[Step 4d-2] Building Parker & Douglas County week-ahead guide...")
         metro_titles = [e.get("title", "") for e in (weekend_events or [])]
-        parker_events = fetch_parker_events(brave_key, friday_str, metro_titles=metro_titles)
-        if parker_events:
-            print(f"  Found {len(parker_events)} Parker/Douglas County events "
-                  f"({sum(1 for e in parker_events if (e.get('area') or '').lower() == 'parker')} in Parker)")
-        else:
-            print("  Parker events: skipped (fetch/curation failed)")
+        for region in REGION_GUIDES:
+            print(f"\n[Step 4d-2] Building {region['label']} week-ahead guide...")
+            evts = fetch_region_events(region, brave_key, friday_str, metro_titles=metro_titles)
+            region_events[region["key"]] = evts
+            if evts:
+                home = region["home"]
+                print(f"  Found {len(evts)} {region['label']} events "
+                      f"({sum(1 for e in evts if (e.get('area') or '').lower() == home.lower())} in {home})")
+            else:
+                print(f"  {region['label']} events: skipped (fetch/curation failed)")
+    parker_events = region_events.get("parker")
+    brighton_events = region_events.get("brighton")
 
-    # Step 4e: Fetch top world story
-    print("\n[Step 4e] Fetching top world story...")
-    top_story = fetch_top_world_story(brave_key, target_date_str)
-    if top_story:
-        print(f"  Top story: {top_story['headline'][:70]}...")
-    else:
-        print("  Top story: skipped (fetch/curation failed)")
 
     if args.dry_run:
         print("\n[Dry run] Nothing written, nothing emailed. Results:")
-        print(json.dumps({"stories": summaries, "topStory": top_story,
-                          "weekendEvents": weekend_events, "parkerEvents": parker_events},
+        print(json.dumps({"stories": summaries, "weekendEvents": weekend_events,
+                          "parkerEvents": parker_events, "brightonEvents": brighton_events},
                          indent=2, ensure_ascii=False))
         print(f"\n[Dry run] Model: {ANTHROPIC_MODEL} (effort {ANTHROPIC_EFFORT}), "
               f"Anthropic calls: {anthropic_call_count}, Brave queries: {brave_query_count}, "
@@ -3186,14 +2901,14 @@ def main():
     print("\n[Step 5] Writing JSON output...")
     filepath = write_output(summaries, target_date_str, target_formatted,
                             joke=joke, weather=weather, weekend_events=weekend_events,
-                            top_story=top_story, parker_events=parker_events)
+                            parker_events=parker_events, brighton_events=brighton_events)
 
     # Step 6: Send email (skip for backfill unless forced)
     if not args.date:
         print("\n[Step 6] Sending newsletter email...")
         send_email(summaries, target_date_str, target_formatted,
                    joke=joke, weather=weather, weekend_events=weekend_events,
-                   top_story=top_story, parker_events=parker_events)
+                   parker_events=parker_events, brighton_events=brighton_events)
     else:
         print("\n[Step 6] Skipping email (backfill mode).")
 
