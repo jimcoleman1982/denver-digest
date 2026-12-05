@@ -4,6 +4,41 @@ All notable changes to the Denver Digest (303 News) project will be documented i
 
 Versioning follows the date format: `vYYYY.M.D`
 
+## v2026.12.5
+
+### Removed: the world top story
+
+303 News no longer runs a national/world story at the top of each day.
+Removed from the generator (the Google News clustering and its Claude call),
+the saved JSON, the email, and the site. Older days' saved top stories no
+longer render. Saves about 2 Brave queries and one Claude call per day.
+
+### Added: Brighton & Adams County Week Ahead (Fridays)
+
+A second regional guide alongside Parker & Douglas County, same window
+(Friday through the following Friday), filters, and curation. Stored as
+`brightonEvents`. The regional guides are now config-driven
+(`REGION_GUIDES` in `scripts/generate_digest.py`).
+
+Sources, verified 2026-12-05: City of Brighton, Brighton Recreation Center,
+Brighton Parks & Recreation, and The Armory Performing Arts Center (CivicPlus
+iCal); Anythink Libraries (Communico JSON, new reader, capped at 25 with the
+Brighton branch first); Adams County (The Events Calendar iCal); Westminster
+city, parks, and nature-program calendars; Barr Lake State Park. Plus six
+Brave queries, with results about Brightons outside Colorado dropped. Not
+usable: Brighton Chamber (403 to scripts), Thornton and Northglenn (no
+machine-readable calendar), Commerce City (403), Patch Brighton (empty).
+
+Dry run 2026-12-05 for Friday 2026-12-11: 15 Brighton events (10 in
+Brighton), 14 Parker events. Claude cost for a full Friday run about $0.21.
+
+### Changed: the regional guides are expandable
+
+On the site, Parker & Douglas County and Brighton & Adams County each show
+as a closed bar with an event count and open on tap. The metro Weekend
+Activity Guide is unchanged. The email lists both guides in full, Parker
+first (email clients can't collapse sections reliably).
+
 ## v2026.10.10
 
 ### Changed: Claude Sonnet 4.6 -> Claude Sonnet 5.5
